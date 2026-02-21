@@ -25,8 +25,8 @@ def main():
     
     parser.add_argument('--protocol', '-p', dest='protocol', choices=['tcp', 'udp'], default='tcp',
                         help='Specify the protocol to use for knocking (default: tcp)')
-    parser.add_argument('--interval', '-i', dest='interval', type=float, default=0.5, 
-                        help='Interval in seconds between knocks (default: 0.5)')
+    parser.add_argument('--interval', '-i', dest='interval', type=int, default=1, 
+                        help='Interval in seconds between knocks (default: 1 second)')
     parser.add_argument('--ttl', '-t', dest='ttl', type=int, default=720, 
                         help='TTL value for the final firewall rule, i.e., how long the door stays open (default: 720 minutes = 12 hours)')
     parser.add_argument('--sequence-name', '-s', dest='sequenceName', default='KNOCK',
@@ -86,7 +86,7 @@ def makeMikrotikPrologue(args):
     print(f'# Protocol: {args.protocol.upper()}', file=mikrotikFirewallConf)
     print(f'# TTL: {args.ttl} minutes', file=mikrotikFirewallConf)
     print(f'# Rule sequence name: {args.sequenceName}', file=mikrotikFirewallConf)
-    print(f'\n/ip firewall filter remove [find src-address-list~"{args.sequenceName}-[0-9]+"]', file=mikrotikFirewallConf)
+    print(f'\n/ip firewall filter remove [find add-src-to-address-list~"{args.sequenceName}-.+"]', file=mikrotikFirewallConf)
     print(f'/ip firewall address-list remove [find list~"{args.sequenceName}-[0-9]+"]\n', file=mikrotikFirewallConf)
 
 def addMikrotikRule(port: int, seqNumber: int, isLast: bool):
@@ -103,8 +103,8 @@ def addMikrotikRule(port: int, seqNumber: int, isLast: bool):
         print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} src-address-list={currList} action=add-src-to-address-list address-list={nextList} address-list-timeout={args.interval}s', file=mikrotikFirewallConf)
     else:
         print(f'/ip firewall address-list add list={currList} address=1.1.1.1', file=mikrotikFirewallConf)
-        print(f'/ip firewall address-list add list={args.sequenceName} address=1.1.1.1', file=mikrotikFirewallConf)
-        print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} src-address-list={currList} action=add-src-to-address-list address-list={args.sequenceName} address-list-timeout={args.ttl}m', file=mikrotikFirewallConf)
+        print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} src-address-list={currList} action=add-src-to-address-list address-list={args.sequenceName}-passed address-list-timeout={args.ttl}m', file=mikrotikFirewallConf)
+        print(f':if [/ip firewall address-list find list={args.sequenceName}-passed] do={{}} else={{/ip firewall address-list add list={args.sequenceName}-passed address=1.1.1.1}}', file=mikrotikFirewallConf)
 
 def makeMikrotikEpilogue(args):
     global mikrotikFirewallConf
