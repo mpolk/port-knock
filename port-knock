@@ -87,6 +87,7 @@ def makeMikrotikPrologue(args):
     print(f'# TTL: {args.ttl} minutes', file=mikrotikFirewallConf)
     print(f'# Rule sequence name: {args.sequenceName}', file=mikrotikFirewallConf)
     print(f'\n/ip firewall filter remove [find src-address-list~"{args.sequenceName}-[0-9]+"]', file=mikrotikFirewallConf)
+    print(f'/ip firewall address-list remove [find list~"{args.sequenceName}-[0-9]+"]\n', file=mikrotikFirewallConf)
 
 def addMikrotikRule(port: int, seqNumber: int, isLast: bool):
     global mikrotikFirewallConf, args
@@ -94,12 +95,15 @@ def addMikrotikRule(port: int, seqNumber: int, isLast: bool):
         print(f'Adding Mikrotik firewall rule for port {port} (sequence {seqNumber})...', file=sys.stderr)
     currList = f'{args.sequenceName}-{seqNumber}'
     nextList = f'{args.sequenceName}-{seqNumber + 1}'
-    placeAt = f' place-before={int(args.placeRulesAt)+seqNumber}' if args.placeRulesAt is not None else ''
+    placeAt = f' place-before={int(args.placeRulesAt)}' if args.placeRulesAt is not None else ''
     if seqNumber == 0:
         print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} action=add-src-to-address-list address-list={nextList} address-list-timeout={args.interval}s comment="Port Knocking Sequence {args.sequenceName}"', file=mikrotikFirewallConf)
     elif not isLast:
+        print(f'/ip firewall address-list add list={currList} address=1.1.1.1', file=mikrotikFirewallConf)
         print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} src-address-list={currList} action=add-src-to-address-list address-list={nextList} address-list-timeout={args.interval}s', file=mikrotikFirewallConf)
     else:
+        print(f'/ip firewall address-list add list={currList} address=1.1.1.1', file=mikrotikFirewallConf)
+        print(f'/ip firewall address-list add list={args.sequenceName} address=1.1.1.1', file=mikrotikFirewallConf)
         print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} src-address-list={currList} action=add-src-to-address-list address-list={args.sequenceName} address-list-timeout={args.ttl}m', file=mikrotikFirewallConf)
 
 def makeMikrotikEpilogue(args):
