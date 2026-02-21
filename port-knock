@@ -1,0 +1,111 @@
+#!/usr/bin/env python3
+
+import argparse
+import pathlib
+import sys
+
+def main():
+    global args
+    parser = argparse.ArgumentParser(description='Port Knocking Script and Firewall Config Generator',
+                                     prog='port-knock', usage='%(prog)s [options] <port>|<passphrase> ...')
+    parser.add_argument('ports', nargs='+', help='List of ports to knock on')
+
+    directKnockOptions = parser.add_argument_group('Direct Knocking Options')
+    directKnockOptions.add_argument('--knock', '-K', dest='host', metavar='HOST', help='Knock immediately on the specified host')
+
+    fwOptions = parser.add_argument_group('Firewall Output Options')
+    fwOptions.add_argument('--mikrotik', '-M', dest='mikrotikFirewallConf', metavar='FW-CONF', 
+                            help='Generate Mikrotik firewall configuration for the specified ports')
+    fwOptions.add_argument('--iptables', '-I', dest='iptablesFirewallConf', metavar='FW-CONF', 
+                            help='Generate iptables firewall configuration for the specified ports')
+
+    scriptOptions = parser.add_argument_group('Knocking Script Output Options')
+    scriptOptions.add_argument('--nmap', '-N', dest='nmapScript', metavar='SCRIPT', 
+                                help='Generate nmap-based knocking script for the specified ports')
+    
+    parser.add_argument('--protocol', '-p', dest='protocol', choices=['tcp', 'udp'], default='tcp',
+                        help='Specify the protocol to use for knocking (default: tcp)')
+    parser.add_argument('--interval', '-i', dest='interval', type=float, default=0.5, 
+                        help='Interval in seconds between knocks (default: 0.5)')
+    parser.add_argument('--ttl', '-t', dest='ttl', type=int, default=720, 
+                        help='TTL value for the final firewall rule, i.e., how long the door stays open (default: 720 minutes = 12 hours)')
+    parser.add_argument('--sequence-name', '-s', dest='sequenceName', default='KNOCK',
+                        help='Firewall rule sequence name, i.e. prefix for generated address-list names (default: KNOCK)')
+    parser.add_argument('--place-rules-at', '-a', dest='placeRulesAt', type=int,
+                        help='Position to place generated firewall rules (default: the end of the chain)')
+    parser.add_argument('--verbose', '-v', action='store_true', help='Enable verbose output')
+    args = parser.parse_args()
+
+    if not (args.host or args.mikrotikFirewallConf or args.iptablesFirewallConf or args.nmapScript):
+        print('No output option specified. Use --knock, --mikrotik, --iptables, or --nmap to specify an output.')
+        parser.print_help()
+        return 1
+
+    makePrologue(args)
+    seqNumber = 0
+    for (i, port) in enumerate(args.ports):
+        if port.isdigit():
+            processPortNumber(int(port), seqNumber, i == len(args.ports) - 1)
+            seqNumber += 1
+        else:
+            # If the input is not a number, treat it as a passphrase and convert each character to its ASCII value
+            for (j, char) in enumerate(port): 
+                processPortNumber(ord(char), seqNumber, j == len(port)-1 and i == len(args.ports)-1)
+                seqNumber += 1
+    makeEpilogue(args)
+    return 0
+
+
+def makePrologue(args):
+    if args.mikrotikFirewallConf is not None:
+        makeMikrotikPrologue(args)
+
+def makeEpilogue(args):
+    if args.mikrotikFirewallConf is not None:
+        makeMikrotikEpilogue(args)
+
+
+def processPortNumber(port: int, seqNumber: int, isLast: bool):
+    global args
+    if args.host is not None:
+        knockOnPort(port)
+    if args.mikrotikFirewallConf is not None:
+        addMikrotikRule(port, seqNumber, isLast)
+
+
+def knockOnPort(port: int):
+    global args
+    if args.verbose:
+        print(f'Knocking on port {port}...', file=sys.stderr)
+
+
+def makeMikrotikPrologue(args):
+    global mikrotikFirewallConf
+    mikrotikFirewallConf = open(pathlib.Path(args.mikrotikFirewallConf).with_suffix('.rsc'), 'w')
+    print(f'# Mikrotik Firewall Configuration for ports: {", ".join(args.ports)}', file=mikrotikFirewallConf)
+    print(f'# Protocol: {args.protocol.upper()}', file=mikrotikFirewallConf)
+    print(f'# TTL: {args.ttl} minutes', file=mikrotikFirewallConf)
+    print(f'# Rule sequence name: {args.sequenceName}', file=mikrotikFirewallConf)
+    print(f'\n/ip firewall filter remove [find src-address-list~"{args.sequenceName}-[0-9]+"]', file=mikrotikFirewallConf)
+
+def addMikrotikRule(port: int, seqNumber: int, isLast: bool):
+    global mikrotikFirewallConf, args
+    if args.verbose:
+        print(f'Adding Mikrotik firewall rule for port {port} (sequence {seqNumber})...', file=sys.stderr)
+    currList = f'{args.sequenceName}-{seqNumber}'
+    nextList = f'{args.sequenceName}-{seqNumber + 1}'
+    placeAt = f' place-before={int(args.placeRulesAt)+seqNumber}' if args.placeRulesAt is not None else ''
+    if seqNumber == 0:
+        print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} action=add-src-to-address-list address-list={nextList} address-list-timeout={args.interval}s comment="Port Knocking Sequence {args.sequenceName}"', file=mikrotikFirewallConf)
+    elif not isLast:
+        print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} src-address-list={currList} action=add-src-to-address-list address-list={nextList} address-list-timeout={args.interval}s', file=mikrotikFirewallConf)
+    else:
+        print(f'/ip firewall filter add{placeAt} chain=input protocol={args.protocol} dst-port={port} src-address-list={currList} action=add-src-to-address-list address-list={args.sequenceName} address-list-timeout={args.ttl}m', file=mikrotikFirewallConf)
+
+def makeMikrotikEpilogue(args):
+    global mikrotikFirewallConf
+    print(f'\n# Add rules to allow access for knocked IPs', file=mikrotikFirewallConf)
+    mikrotikFirewallConf.close()
+
+if __name__ == '__main__':
+    exit(main())
