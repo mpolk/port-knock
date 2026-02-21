@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
+# Port Knocking Script and Firewall Config Generator
+# Author: Dmytro Stepanenko <dmitriy.stepanenko@gmail.com>
+# This script is licensed under the MIT License. See the LICENSE file for details.
+
+# This script allows you to generate port knocking sequences and corresponding firewall configurations for Mikrotik and iptables. You can specify a sequence of ports (or passphrases) to knock on, and the script will create the necessary firewall rules to allow access after the correct sequence is completed.
 
 import argparse
+import os
 import pathlib
 import sys
 
@@ -40,6 +46,10 @@ def main():
         print('No output option specified. Use --knock, --mikrotik, --iptables, or --nmap to specify an output.')
         parser.print_help()
         return 1
+    if args.host and (args.mikrotikFirewallConf or args.iptablesFirewallConf or args.nmapScript):
+        print('Cannot use --knock together with any other output options.')
+        parser.print_help()
+        return 1
 
     makePrologue(args)
     seqNumber = 0
@@ -59,10 +69,14 @@ def main():
 def makePrologue(args):
     if args.mikrotikFirewallConf is not None:
         makeMikrotikPrologue(args)
+    if args.nmapScript is not None:
+        makeNmapPrologue(args)
 
 def makeEpilogue(args):
     if args.mikrotikFirewallConf is not None:
         makeMikrotikEpilogue(args)
+    if args.nmapScript is not None:
+        makeNmapEpilogue(args)
 
 
 def processPortNumber(port: int, seqNumber: int, isLast: bool):
@@ -71,6 +85,8 @@ def processPortNumber(port: int, seqNumber: int, isLast: bool):
         knockOnPort(port)
     if args.mikrotikFirewallConf is not None:
         addMikrotikRule(port, seqNumber, isLast)
+    if args.nmapScript is not None:
+        addNmapKnock(port, seqNumber, isLast)
 
 
 def knockOnPort(port: int):
@@ -110,6 +126,30 @@ def makeMikrotikEpilogue(args):
     global mikrotikFirewallConf
     print(f'\n# Add rules to allow access for knocked IPs', file=mikrotikFirewallConf)
     mikrotikFirewallConf.close()
+
+
+def makeNmapPrologue(args):
+    global nmapScript
+    nmapScript = open(pathlib.Path(args.nmapScript).with_suffix('.sh'), 'w')
+    print(f'#!/bin/sh\n'
+          f'# Nmap-based Port Knocking Script for ports: {", ".join(args.ports)}\n'
+          f'# Protocol: {args.protocol.upper()}\n'
+          f'# Interval: {args.interval} seconds\n\n'
+          f'HOST="${{1:-{args.host}}}"\n',
+          file=nmapScript)
+
+def addNmapKnock(port: int, seqNumber: int, isLast: bool):
+    global nmapScript, args
+    if args.verbose:
+        print(f'Adding Nmap knock for port {port} (sequence {seqNumber})...', file=sys.stderr)
+    if seqNumber and args.interval:
+        print(f'sleep {args.interval}', file=nmapScript)
+    print(f'nmap -p {port} -Pn --host-timeout 1ms --max-retries 0 -T5 $HOST', file=nmapScript)
+
+def makeNmapEpilogue(args):
+    global nmapScript
+    nmapScript.close()
+    os.chmod(pathlib.Path(args.nmapScript).with_suffix('.sh'), 0o755)
 
 if __name__ == '__main__':
     exit(main())
