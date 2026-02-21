@@ -129,8 +129,9 @@ def makeMikrotikEpilogue(args):
 
 
 def makeNmapPrologue(args):
-    global nmapScript
-    nmapScript = open(pathlib.Path(args.nmapScript).with_suffix('.sh'), 'w')
+    global nmapScript, nmapScriptFilename
+    nmapScriptFilename = pathlib.Path(args.nmapScript).with_suffix('.sh')
+    nmapScript = open(pathlib.Path(nmapScriptFilename, 'w')
     print(f'#!/bin/sh\n'
           f'# Nmap-based Port Knocking Script for ports: {", ".join(args.ports)}\n'
           f'# Protocol: {args.protocol.upper()}\n'
@@ -147,9 +148,9 @@ def addNmapKnock(port: int, seqNumber: int, isLast: bool):
     print(f'nmap -p {port} -Pn --host-timeout 1ms --max-retries 0 -T5 $HOST', file=nmapScript)
 
 def makeNmapEpilogue(args):
-    global nmapScript
+    global nmapScript, nmapScriptFilename
     nmapScript.close()
-    os.chmod(pathlib.Path(args.nmapScript).with_suffix('.sh'), 0o755)
+    os.chmod(nmapScriptFilename, 0o755)
 
 if __name__ == '__main__':
     exit(main())
